@@ -1,3 +1,5 @@
+# Zuma Deluxe's own data, for the web build (ZUMA_DATA_DIR)
+/assets/
 src/WinFish
 src/CircleShoot
 src/SexyAppFrameworkFlat

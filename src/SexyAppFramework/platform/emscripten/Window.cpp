@@ -37,17 +37,15 @@ void SexyAppBase::MakeWindow()
 {
 	if (mWindow)
 	{
-		// Use the browser Fullscreen API; SDL_SetWindowFullscreen has no effect on Emscripten.
-		if (!mIsWindowed)
-			emscripten_request_fullscreen("#canvas-container", EM_FALSE);
-		else
-			emscripten_exit_fullscreen();
+		// The page handles fullscreen itself
 	}
 	else
 	{
 		SDL_Init(SDL_INIT_VIDEO);
 
-		Uint32 winFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN;
+		// Resizable: SDL keeps the canvas at the size the page gives it, in the screen's own pixels, and the
+		// game is drawn at that size (GLInterface::UpdateViewport keeps it 4:3).
+		Uint32 winFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
 
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);

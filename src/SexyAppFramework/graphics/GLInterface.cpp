@@ -1226,7 +1226,10 @@ int GLInterface::Init(bool IsWindowed)
 	glDisable(GL_DITHER);
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_CULL_FACE);
+#ifndef __EMSCRIPTEN__
+	// Not in WebGL, which has no such conversion to turn off (the call only logged an INVALID_ENUM warning there)
 	glDisable(GL_FRAMEBUFFER_SRGB); // Prevent double gamma correction (already sRGB passthrough)
+#endif
 	glGetError(); // clear GL_INVALID_ENUM on pure GLES implementations
 
 	mRGBBits   = 32;

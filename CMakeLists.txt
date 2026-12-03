@@ -30,8 +30,11 @@ if(MSVC)
 	endif()
 endif()
 
+# The game: the CircleShootApp repo, in src/CircleShoot unless it's elsewhere
+set(CIRCLESHOOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/CircleShoot" CACHE PATH "The CircleShootApp repo")
+
 file(GLOB SOURCES
-	src/CircleShoot/source/CircleShoot/*.cpp
+	${CIRCLESHOOT_DIR}/source/CircleShoot/*.cpp
 	src/SexyAppFramework/*.cpp
 	src/SexyAppFramework/graphics/*.cpp
 	src/SexyAppFramework/imagelib/*.cpp
@@ -80,7 +83,42 @@ elseif(NINTENDO_3DS)
 		${CMAKE_CURRENT_SOURCE_DIR}/src/SexyAppFramework/platform/3ds
 	)
 elseif(EMSCRIPTEN)
-	# libopenmpt has no Emscripten port; must be pre-built with emmake.
+	# libopenmpt (the game's music is a .mo3 module) has no Emscripten port: it's downloaded and built here, once,
+	# since SDL Mixer X looks for it when configuring.
+	set(OPENMPT_VERSION 0.8.4)
+	set(OPENMPT_PREFIX "${CMAKE_BINARY_DIR}/openmpt")
+	if(NOT EXISTS "${OPENMPT_PREFIX}/lib/libopenmpt.a")
+		set(OPENMPT_SRC "${CMAKE_BINARY_DIR}/openmpt-src")
+		message(STATUS "Building libopenmpt ${OPENMPT_VERSION}")
+		file(DOWNLOAD "https://lib.openmpt.org/files/libopenmpt/src/libopenmpt-${OPENMPT_VERSION}+release.makefile.tar.gz"
+			"${CMAKE_BINARY_DIR}/libopenmpt.tar.gz"
+			EXPECTED_HASH SHA256=9f610ac26b2656f8edef85ffdac95b6495037108ec6d937fe913c5fe4751c44e)
+		file(REMOVE_RECURSE "${OPENMPT_SRC}")
+		file(ARCHIVE_EXTRACT INPUT "${CMAKE_BINARY_DIR}/libopenmpt.tar.gz" DESTINATION "${OPENMPT_SRC}")
+		file(GLOB OPENMPT_SRC_DIR "${OPENMPT_SRC}/libopenmpt-*")
+		include(ProcessorCount)
+		ProcessorCount(OPENMPT_JOBS)
+		set(OPENMPT_MAKE emmake make CONFIG=emscripten STATIC_LIB=1 SHARED_LIB=0 EXAMPLES=0 OPENMPT123=0 TEST=0
+			NO_ZLIB=1 NO_MPG123=1 NO_OGG=1 NO_VORBIS=1 NO_VORBISFILE=1 NO_PORTAUDIO=1 NO_PORTAUDIOCPP=1
+			NO_PULSEAUDIO=1 NO_SDL2=1 NO_FLAC=1 NO_SNDFILE=1 "PREFIX=${OPENMPT_PREFIX}")
+		execute_process(COMMAND ${OPENMPT_MAKE} -j${OPENMPT_JOBS} WORKING_DIRECTORY "${OPENMPT_SRC_DIR}"
+			RESULT_VARIABLE OPENMPT_RESULT OUTPUT_QUIET)
+		if(OPENMPT_RESULT EQUAL 0)
+			execute_process(COMMAND ${OPENMPT_MAKE} install WORKING_DIRECTORY "${OPENMPT_SRC_DIR}"
+				RESULT_VARIABLE OPENMPT_RESULT OUTPUT_QUIET)
+		endif()
+		if(NOT OPENMPT_RESULT EQUAL 0)
+			message(FATAL_ERROR "Building libopenmpt failed")
+		endif()
+	endif()
+	list(APPEND CMAKE_FIND_ROOT_PATH "${OPENMPT_PREFIX}")
+	# Emscripten builds its ports the first time they're linked, but SDL Mixer X looks for the libraries now. And
+	# its Vorbis port has vorbisfile inside libvorbis.
+	execute_process(COMMAND "${EMSCRIPTEN_ROOT_PATH}/embuilder" build ogg vorbis mpg123 RESULT_VARIABLE PORTS_RESULT)
+	if(NOT PORTS_RESULT EQUAL 0)
+		message(FATAL_ERROR "Building Emscripten's ogg, vorbis and mpg123 ports failed")
+	endif()
+	set(VorbisFile_LIBRARY "${EMSCRIPTEN_SYSROOT}/lib/wasm32-emscripten/libvorbis.a" CACHE FILEPATH "" FORCE)
 	find_library(OPENMPT_LIBRARY NAMES openmpt libopenmpt REQUIRED)
 	set(OPENMPT_LIB ${OPENMPT_LIBRARY})
 
@@ -188,6 +226,22 @@ if(BUILD_STATIC AND TARGET SDL2::SDL2-static)
 	_pvz_patch_sdl2_iface_libs(SDL2_mixer_ext_Static)
 endif()
 
+# The game includes the framework's headers without their folders ("SexyAppFramework/Graphics.h"): a flat folder of
+# links to them, which scripts/create_flat_directory.sh makes in src/. The web build makes its own in the build folder.
+set(SEXYAPP_FLAT_DIR "${PROJECT_SOURCE_DIR}/src/SexyAppFrameworkFlat")
+if(EMSCRIPTEN)
+	set(SEXYAPP_FLAT_DIR "${CMAKE_BINARY_DIR}/SexyAppFrameworkFlat")
+	file(REMOVE_RECURSE "${SEXYAPP_FLAT_DIR}")
+	file(MAKE_DIRECTORY "${SEXYAPP_FLAT_DIR}/SexyAppFramework")
+	file(GLOB_RECURSE SEXYAPP_FILES "${PROJECT_SOURCE_DIR}/src/SexyAppFramework/*")
+	foreach(SEXYAPP_FILE IN LISTS SEXYAPP_FILES)
+		if(NOT SEXYAPP_FILE MATCHES "/platform/|/sound/SDL-Mixer-X/")
+			get_filename_component(SEXYAPP_NAME "${SEXYAPP_FILE}" NAME)
+			file(CREATE_LINK "${SEXYAPP_FILE}" "${SEXYAPP_FLAT_DIR}/SexyAppFramework/${SEXYAPP_NAME}" SYMBOLIC)
+		endif()
+	endforeach()
+endif()
+
 # Android requires a shared library loaded by SDLActivity; other platforms use an executable.
 if(ANDROID)
 	add_library(pvz-portable SHARED ${SOURCES})
@@ -201,7 +255,7 @@ target_include_directories(pvz-portable PRIVATE
 	${PLAT_INCLUDES}
 	${PROJECT_SOURCE_DIR}/src
 	${PROJECT_SOURCE_DIR}/src/SexyAppFramework
-	${PROJECT_SOURCE_DIR}/src/SexyAppFrameworkFlat
+	${SEXYAPP_FLAT_DIR}
 	${PROJECT_SOURCE_DIR}/src/SexyAppFramework/sound/SDL-Mixer-X/include
 	${SDL2_INCLUDE_DIRS}
 )
@@ -218,7 +272,7 @@ target_compile_definitions(pvz-portable PRIVATE RELEASEFINAL)
 set_property(TARGET pvz-portable PROPERTY OUTPUT_NAME zuma-portable)
 if (APPLE AND NOT IOS)
 	set_property(SOURCE 
-		${CMAKE_CURRENT_SOURCE_DIR}/src/CircleShoot/source/CircleShoot/Main.cpp
+		${CIRCLESHOOT_DIR}/source/CircleShoot/Main.cpp
 		APPEND_STRING PROPERTY COMPILE_FLAGS " -x objective-c++ "
 	)
 	target_link_libraries(pvz-portable PRIVATE
@@ -243,8 +297,20 @@ endif()
 target_compile_definitions(pvz-portable PRIVATE IMG_DOWNSCALE=${DOWNSCALE_COUNT})
 
 if(EMSCRIPTEN)
+	# Web build, for a page that runs the game with callMain (the page comes from the site hosting the game): the
+	# game's .js, .wasm and .data, with the game's own data folders (from a copy of Zuma Deluxe: ZUMA_DATA_DIR) at /,
+	# where the framework looks for them. Saves go to /libsdl/kyle-sylvestre/ZumaPortable, which the page keeps.
+	set(ZUMA_DATA_DIR "" CACHE PATH "Zuma Deluxe's folder (with properties/, images/, levels/...)")
+	if(NOT EXISTS "${ZUMA_DATA_DIR}/properties/resources.xml")
+		message(FATAL_ERROR "Set ZUMA_DATA_DIR to Zuma Deluxe's folder: ${ZUMA_DATA_DIR}/properties/resources.xml not found")
+	endif()
+	set(ZUMA_DATA_OPTIONS)
+	foreach(ZUMA_FOLDER fonts images levels music properties sounds)
+		list(APPEND ZUMA_DATA_OPTIONS "SHELL:--preload-file ${ZUMA_DATA_DIR}/${ZUMA_FOLDER}@/${ZUMA_FOLDER}")
+		set_property(TARGET pvz-portable APPEND PROPERTY LINK_DEPENDS "${ZUMA_DATA_DIR}/${ZUMA_FOLDER}")
+	endforeach()
 	set_property(TARGET pvz-portable APPEND PROPERTY LINK_DEPENDS
-		"${CMAKE_CURRENT_SOURCE_DIR}/wasm/shell.html"
+		"${CMAKE_CURRENT_SOURCE_DIR}/wasm/zuma.js"
 	)
 	target_link_libraries(pvz-portable PRIVATE
 		SDL2_mixer_ext_Static
@@ -260,15 +326,23 @@ if(EMSCRIPTEN)
 		"SHELL:-sUSE_MPG123=1"
 		"SHELL:-sASYNCIFY"
 		"SHELL:-sALLOW_MEMORY_GROWTH=1"
-		"SHELL:-sMAXIMUM_MEMORY=1073741824"
 		"SHELL:-sFORCE_FILESYSTEM=1"
-		"SHELL:-sEXPORTED_RUNTIME_METHODS=[\"FS\",\"callMain\"]"
+		"SHELL:-sEXPORTED_RUNTIME_METHODS=callMain,FS,IDBFS,addRunDependency,removeRunDependency"
 		"SHELL:-sINVOKE_RUN=0"
 		"SHELL:-lidbfs.js"
-		"SHELL:--shell-file ${CMAKE_CURRENT_SOURCE_DIR}/wasm/shell.html"
+		"SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/wasm/zuma.js"
 		"SHELL:-sSTACK_SIZE=4MB"
+		${ZUMA_DATA_OPTIONS}
 	)
-	set_target_properties(pvz-portable PROPERTIES SUFFIX ".html")
+	set_target_properties(pvz-portable PROPERTIES OUTPUT_NAME ZumaDeluxe SUFFIX ".js")
+
+	# The icon: the frog, from the game's data (wasm/icon.py, which needs Pillow)
+	find_package(Python3 REQUIRED COMPONENTS Interpreter)
+	add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/ZumaDeluxe.png"
+		COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/wasm/icon.py" "${ZUMA_DATA_DIR}" "${CMAKE_BINARY_DIR}/ZumaDeluxe.png"
+		DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/wasm/icon.py" "${ZUMA_DATA_DIR}/images/SMALLFROGonPAD.gif"
+		VERBATIM)
+	add_custom_target(zuma_icon ALL DEPENDS "${CMAKE_BINARY_DIR}/ZumaDeluxe.png")
 else()
 	target_link_libraries(pvz-portable PRIVATE
 		SDL2_mixer_ext_Static 
@@ -290,13 +364,13 @@ if (WIN32)
 		target_compile_options(pvz-portable PRIVATE /utf-8)
 	endif()
 
-	target_sources(pvz-portable PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/CircleShoot/source/CircleShoot/Zuma.rc)
+	target_sources(pvz-portable PRIVATE ${CIRCLESHOOT_DIR}/source/CircleShoot/Zuma.rc)
 
 	set_source_files_properties(
-		${CMAKE_CURRENT_SOURCE_DIR}/src/CircleShoot/source/CircleShoot/Zuma.rc
+		${CIRCLESHOOT_DIR}/source/CircleShoot/Zuma.rc
 		PROPERTIES
-			COMPILE_DEFINITIONS "APP_ICON_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/src/CircleShoot/source/CircleShoot/Zuma.ico\""
-			OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/CircleShoot/source/CircleShoot/Zuma.ico"
+			COMPILE_DEFINITIONS "APP_ICON_PATH=\"${CIRCLESHOOT_DIR}/source/CircleShoot/Zuma.ico\""
+			OBJECT_DEPENDS "${CIRCLESHOOT_DIR}/source/CircleShoot/Zuma.ico"
 	)
 
 	target_link_libraries(pvz-portable PRIVATE ws2_32 user32 gdi32 winmm imm32 shlwapi)

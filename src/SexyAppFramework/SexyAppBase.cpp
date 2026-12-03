@@ -3351,7 +3351,9 @@ void SexyAppBase::Init()
 	}
 #elif defined(__EMSCRIPTEN__)
 	{
-		SetAppDataFolder("/saves/");
+		// The game's own folder, which the page keeps: where SDL_GetPrefPath("kyle-sylvestre", "ZumaPortable")
+		// would be on the web. Not a folder shared with other games built on this framework.
+		SetAppDataFolder("/libsdl/kyle-sylvestre/ZumaPortable/");
 	}
 #elif !defined(__SWITCH__) && !defined(__3DS__)
 	{
