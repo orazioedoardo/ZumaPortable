@@ -1065,6 +1065,7 @@ GLInterface::GLInterface(SexyAppBase* theApp)
 	mMillisecondsPerFrame = 1000 / mRefreshRate;
 	mScreenImage = nullptr;
 	mNextCursorX = mNextCursorY = 0;
+	mFrameBegun = false;
 	mCursorX = mCursorY = 0;
 
 	gVertexMode  = (GLenum)-1;
@@ -1145,6 +1146,7 @@ void GLInterface::UpdateViewport()
 	}
 
 	glViewport(vx, vy, vw, vh);
+	mViewportRect = Rect(vx, vy, vw, vh);
 
 	// The presentation rectangle is what the mouse's position is mapped from, and that's in the window's units,
 	// which aren't the drawable's pixels on a high-DPI display (the web build's canvas)
@@ -1266,6 +1268,24 @@ void GLInterface::SetCursorPos(int x, int y)
 
 bool GLInterface::PreDraw()
 {
+#ifdef __EMSCRIPTEN__
+	// Before a frame's first drawing: the canvas has an alpha channel, for the page's background to show in the
+	// margins around the game (the letterbox). So the margins are cleared see-through and the game's rectangle
+	// opaque, and the drawing leaves alpha alone (translucent sprites would otherwise make holes in the picture).
+	if (!mFrameBegun)
+	{
+		mFrameBegun = true;
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		glClearColor(0, 0, 0, 0);
+		glClear(GL_COLOR_BUFFER_BIT);
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(mViewportRect.mX, mViewportRect.mY, mViewportRect.mWidth, mViewportRect.mHeight);
+		glClearColor(0, 0, 0, 1);
+		glClear(GL_COLOR_BUFFER_BIT);
+		glDisable(GL_SCISSOR_TEST);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+	}
+#endif
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	return true;
 }
@@ -1273,6 +1293,7 @@ bool GLInterface::PreDraw()
 void GLInterface::Flush()
 {
 	gNumVertices = 0;
+	mFrameBegun = false;
 #ifdef __SWITCH__
 	eglSwapBuffers(mApp->mWindow, mApp->mSurface);
 #else

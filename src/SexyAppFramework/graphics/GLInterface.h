@@ -186,6 +186,8 @@ public:
 	int						mDisplayHeight;
 
 	Rect					mPresentationRect;
+	Rect					mViewportRect;		// where the game is drawn, in the drawable's pixels
+	bool					mFrameBegun;		// web: this frame's margins and alpha are set (PreDraw)
 	int						mRefreshRate;
 	int						mMillisecondsPerFrame;
 
