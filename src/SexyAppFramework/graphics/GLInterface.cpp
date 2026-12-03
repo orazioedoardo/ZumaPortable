@@ -1145,7 +1145,18 @@ void GLInterface::UpdateViewport()
 	}
 
 	glViewport(vx, vy, vw, vh);
-	mPresentationRect = Rect(vx, vy, vw, vh);
+
+	// The presentation rectangle is what the mouse's position is mapped from, and that's in the window's units,
+	// which aren't the drawable's pixels on a high-DPI display (the web build's canvas)
+	int winWidth = width, winHeight = height;
+#ifndef __SWITCH__
+	SDL_GetWindowSize((SDL_Window*)mApp->mWindow, &winWidth, &winHeight);
+#endif
+	if (winWidth > 0 && winHeight > 0 && width > 0 && height > 0 && (winWidth != width || winHeight != height))
+		mPresentationRect = Rect(vx * winWidth / width, vy * winHeight / height,
+			std::max(1, vw * winWidth / width), std::max(1, vh * winHeight / height));
+	else
+		mPresentationRect = Rect(vx, vy, vw, vh);
 }
 
 int GLInterface::Init(bool IsWindowed)
